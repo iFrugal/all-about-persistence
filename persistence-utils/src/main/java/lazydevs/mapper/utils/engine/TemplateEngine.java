@@ -4,7 +4,6 @@ package lazydevs.mapper.utils.engine;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.TemplateLoader;
-import freemarker.core.TemplateConfiguration;
 import freemarker.ext.util.WrapperTemplateModel;
 import lazydevs.mapper.utils.SerDe;
 import lazydevs.mapper.utils.file.FileUtils;
@@ -12,11 +11,9 @@ import freemarker.template.*;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.*;
-import java.util.regex.Pattern;
 
 
 public class TemplateEngine {
@@ -26,10 +23,9 @@ public class TemplateEngine {
     public static TemplateEngine getInstance(){
         return INSTANCE;
     }
-    private static final Pattern JSON_STRING = Pattern.compile("\\?\\s*json_string\\b");
     private Configuration configuration;
-    /** Settings for templates that render JSON: every interpolated value is escaped. */
-    private TemplateConfiguration jsonConfiguration;
+    /** For templates that render JSON: every interpolated value is escaped, in included and imported templates too. */
+    private Configuration jsonConfiguration;
 
     private TemplateEngine() {
         init();
@@ -50,10 +46,10 @@ public class TemplateEngine {
         this.configuration.setNumberFormat("computer");
         this.configuration.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
 
-        this.jsonConfiguration = new TemplateConfiguration();
+        this.jsonConfiguration = (Configuration) this.configuration.clone();
         this.jsonConfiguration.setOutputFormat(JsonOutputFormat.INSTANCE);
         this.jsonConfiguration.setAutoEscapingPolicy(Configuration.ENABLE_IF_SUPPORTED_AUTO_ESCAPING_POLICY);
-        this.jsonConfiguration.setParentConfiguration(this.configuration);
+        this.jsonConfiguration.setTemplateLoader(JsonStringRewriter.wrap(this.configuration.getTemplateLoader()));
     }
 
     public void loadScript(String scriptText){
@@ -73,17 +69,15 @@ public class TemplateEngine {
     /**
      * Renders a template whose output is JSON, escaping every interpolated value as JSON string content. A value can
      * therefore never close the string it was placed in. {@code serde_serialize(value)} still inserts JSON as it is.
-     * Templates that already escape with {@code ?json_string} give the same output: it is read as {@code ?esc} here,
-     * so nothing is escaped twice.
+     * This also covers included and imported templates. An interpolation that already uses {@code ?json_string} is not
+     * escaped twice.
      *
      * @see JsonOutputFormat
      */
     public String generateJson(String templateSource, Map<String, Object> data) {
         StringWriter stringWriter = new StringWriter();
         try {
-            Template template = new Template("", null, new StringReader(JSON_STRING.matcher(templateSource).replaceAll("?esc")),
-                    this.configuration, this.jsonConfiguration, null);
-            process(stringWriter, template, data, true);
+            process(stringWriter, jsonTemplate("", templateSource), data, true);
         } catch (IOException e) {
             throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
         }
@@ -105,6 +99,19 @@ public class TemplateEngine {
         } catch (IOException e) {
             throw new IllegalArgumentException(e.getMessage(), e);
         }
+    }
+
+    /** Like {@link #validateSyntax}, for templates that are rendered with {@link #generateJson}. */
+    public void validateJsonSyntax(String templateSource) {
+        try {
+            jsonTemplate("syntax-validation", templateSource);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
+    }
+
+    private Template jsonTemplate(String name, String templateSource) throws IOException {
+        return new Template(name, JsonStringRewriter.rewrite(templateSource), this.jsonConfiguration);
     }
 
     public void generate(Writer writer, String templateSource, Map<String, Object> datapoints) {

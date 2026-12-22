@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TemplateEngineJsonTest {
 
@@ -43,5 +44,34 @@ class TemplateEngineJsonTest {
     @Test
     void plainGenerateIsUnchanged() {
         assertEquals("a\"b", TemplateEngine.getInstance().generate("${v}", Map.of("v", "a\"b")));
+    }
+
+    @Test
+    void includedFragmentsAreEscapedToo() {
+        assertEquals(NASTY, render("{<#include \"json-fragment.ftl\">}", NASTY));
+        assertEquals(NASTY, render("{\"x\": \"<#include \"json-fragment-escaped.ftl\">\"}", NASTY));
+        assertEquals("a\"b", TemplateEngine.getInstance().generate("<#include \"json-fragment-plain.ftl\">", Map.of("v", "a\"b")));
+    }
+
+    @Test
+    void literalTextIsNotRewritten() {
+        assertEquals("?json_string", render("{\"x\": \"?json_string\"}", "unused"));
+        assertEquals("?json_string", render("{\"x\": \"${'?json_string'}\"}", "unused"));
+    }
+
+    @Test
+    void jsonStringKeepsWorkingInOlderForms() {
+        assertEquals(NASTY, render("{\"x\": \"<#escape e as e?json_string>${v}</#escape>\"}", NASTY));
+        assertEquals("x\"z", render("{\"x\": \"${v?json_string?replace('a', 'x')}\"}", "a\"z"));
+        assertEquals(NASTY + NASTY, render("{\"x\": \"${v?json_string + v?json_string}\"}", NASTY));
+        assertEquals("xyz", render("{\"x\": \"${v?json_string?replace('a', 'x')}\"}", "ayz"));
+        assertEquals("none", render("{\"x\": \"${(missing!'none')?json_string}\"}", "unused"));
+    }
+
+    @Test
+    void validationAcceptsWhatRenderingAccepts() {
+        TemplateEngine.getInstance().validateJsonSyntax("{\"x\": ${v?no_esc}}");
+        assertThrows(IllegalArgumentException.class,
+                () -> TemplateEngine.getInstance().validateJsonSyntax("{\"x\": \"${v\"}"));
     }
 }

@@ -39,14 +39,14 @@ class QueryEscapingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"esc.byName", "esc.byParamsName", "esc.byNameYaml"})
+    @ValueSource(strings = {"esc.byName", "esc.byParamsName", "esc.byNameInFragment", "esc.byNameYaml"})
     void aValueCannotReplaceTheSql(String queryId) {
         assertEquals(List.of(), list(queryId, JSON_ATTACK));
         assertEquals(List.of(), list(queryId, YAML_ATTACK));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"esc.byName", "esc.byParamsName", "esc.byNameYaml"})
+    @ValueSource(strings = {"esc.byName", "esc.byParamsName", "esc.byNameInFragment", "esc.byNameYaml"})
     void specialCharactersReachTheDatabaseUnchanged(String queryId) {
         int id = 100;
         for (String name : List.of("O\"Brien", "O'Brien", "back\\slash", "two\nlines", "tab\there", "<b>&amp;</b>", "Zoë 数 😀", "${1+1}")) {

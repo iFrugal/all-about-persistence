@@ -19,6 +19,15 @@ queries:
     params:
       name:
         required: true
+  byNameInFragment:
+    raw: |
+      {
+        "nativeSQL": "SELECT id, name FROM item WHERE name = ?",
+        "params": [ <#include "escaping-param.ftl"> ]
+      }
+    params:
+      name:
+        required: true
   byNameYaml:
     rawFormat: YAML
     raw: |

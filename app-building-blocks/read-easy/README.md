@@ -279,9 +279,11 @@ Within query templates and transformers, you have access to:
 
 ### Values are escaped
 
-In a JSON or YAML `raw` template every `${value}` is escaped as JSON string content, so a request value cannot close its string and rewrite the query. In YAML, keep interpolated values inside double quotes.
+In a JSON or YAML `raw` template every `${value}` is escaped as JSON string content, so a request value cannot close its string and rewrite the query. This includes templates loaded with `<#include>` and `<#import>`.
 
+- **In YAML, put interpolated values inside double quotes.** Single-quoted and unquoted YAML does not read escapes: `a\b` arrives as `a\\b`, and a value can still break out of single quotes or an inline `{...}` map. Check existing YAML queries for this when you upgrade.
 - To insert something that already is JSON, use `${serde_serialize(value)}`, or `${value?no_esc}` when your own code built it. Never use `?no_esc` on a request value.
+- `${value?json_string}` and `<#escape x as x?json_string>` keep working and are not escaped twice. A value escaped into a variable first, such as `<#assign y = value?json_string>`, is escaped again when it is printed, so drop `?json_string` there.
 - Escaping protects the JSON, not the SQL. A value written into `nativeSQL` itself, such as `ORDER BY ${params.orderBy}`, is still SQL text. Bind values through `params`, and give anything that must appear in the SQL text a strict `regexValidator`, for example `created_at|name`.
 - `readeasy.escapeValues: false` restores the old, unescaped rendering. Request values can then rewrite queries.
 

@@ -74,7 +74,7 @@ import static org.springframework.util.StringUtils.hasText;
 public class ConfiguredReadController {
 
     @Autowired private QueryRegistry queryRegistry;
-    private final QueryValidator queryValidator = new QueryValidator();
+    private QueryValidator queryValidator;
     @Autowired DynaBeansAutoConfiguration dynaBeansAutoConfiguration;
     @Autowired private ResourceLoader resourceLoader;
     @Autowired(required = false) @Qualifier("readEasyGeneralReaderMap") @Getter private Map<String, GeneralReader> readEasyGeneralReaderMap;
@@ -97,6 +97,7 @@ public class ConfiguredReadController {
             log.warn("read-easy is on the classpath but no readers or query files are configured. Skipping initialization.");
             return;
         }
+        this.queryValidator = new QueryValidator(readEasyConfig.isEscapeValues());
         this.readEasyGeneralReaderMap = getGeneralReader(readEasyGeneralReaderMap, readEasyConfig, applicationContext);
         Set<String> availableReaderIds = this.readEasyGeneralReaderMap.keySet();
         ValidationConfig validation = readEasyConfig.getValidation();

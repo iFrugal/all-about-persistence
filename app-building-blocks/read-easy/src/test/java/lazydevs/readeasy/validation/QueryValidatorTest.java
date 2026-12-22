@@ -156,4 +156,17 @@ class QueryValidatorTest {
         assertEquals("TEMPLATE_SYNTAX", errors.get(0).getErrorType());
         assertEquals("ns.q1.rowTransformer", errors.get(0).getQueryId());
     }
+
+    @Test
+    void rawTemplatesAreValidatedTheWayTheyAreRendered() {
+        String file = """
+                queries:
+                  all:
+                    raw: |
+                      {"nativeSQL": "SELECT * FROM users", "sort": ${params.sort?no_esc}}
+                """;
+        assertEquals(List.of(), validator.validateQueryFile("users", "users.yaml", file, Set.of("default"), true));
+        assertEquals(1, new QueryValidator(false)
+                .validateQueryFile("users", "users.yaml", file, Set.of("default"), true).size());
+    }
 }
