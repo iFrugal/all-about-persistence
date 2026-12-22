@@ -2,6 +2,8 @@ package lazydevs.readeasy.controller;
 
 
 import lazydevs.mapper.utils.BatchIterator;
+import lazydevs.mapper.utils.SerDe;
+import lazydevs.mapper.utils.engine.JsonOutputFormat;
 import lazydevs.mapper.utils.engine.TemplateEngine;
 import lazydevs.mapper.utils.reflection.ReflectionUtils;
 import lazydevs.persistence.reader.GeneralReader;
@@ -36,6 +38,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import freemarker.template.TemplateModelException;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -177,24 +180,28 @@ public class ConfiguredReadController {
         String sort = "{}";
 
         if(hasText(orderby)){
-            sort = format("{\"%s\" : %s}", orderby, ("desc".equals(orderdir) ? -1 : 1));
-            params.put("sort", sort);
+            // orderby comes from the client: serialize it, never paste it into JSON text.
+            sort = JSON.serialize(Collections.singletonMap(orderby, "desc".equals(orderdir) ? -1 : 1));
+            params.put("sort", rawJson(query, sort));
         } else if (params.containsKey("sort")) {
             Object sortObj = params.get("sort");
 
             if (sortObj instanceof Map) {
                 sort = JSON.serialize(sortObj);
-                params.put("sort", sort);
+                params.put("sort", rawJson(query, sort));
             }
         } else {
-            params.put("sort", sort);
+            params.put("sort", rawJson(query, sort));
         }
 
         GeneralReader generalReader = getGeneralReader(query.getReaderId());
 
         String transformedQuery;
         try {
-            transformedQuery = TemplateEngine.getInstance().generate(query.getRaw(), decorateDatapoints(params, null));
+            Map<String, Object> datapoints = decorateDatapoints(params, params);
+            transformedQuery = escapesValues(query)
+                    ? TemplateEngine.getInstance().generateJson(query.getRaw(), datapoints)
+                    : TemplateEngine.getInstance().generate(query.getRaw(), datapoints);
         } catch (Exception e) {
             log.error("Template rendering failed for queryId = {}. Template:\n{}", queryId, query.getRaw(), e);
             throw new QueryTemplateException(queryId,
@@ -209,6 +216,20 @@ public class ConfiguredReadController {
             throw new QueryTemplateException(queryId,
                     "Query '" + queryId + "' rendered to invalid " + query.getRawFormat()
                             + ". Check the query definition and the provided parameters.", e);
+        }
+    }
+
+    /** YAML double-quoted strings take JSON escapes, so both formats are rendered with escaping. */
+    private boolean escapesValues(Query query) {
+        return readEasyConfig.isEscapeValues() && SerDe.XML != query.getRawFormat();
+    }
+
+    /** JSON built here from parsed values: inserted as it is, unlike the values that come from the client. */
+    private Object rawJson(Query query, String json) {
+        try {
+            return escapesValues(query) ? JsonOutputFormat.INSTANCE.fromMarkup(json) : json;
+        } catch (TemplateModelException e) {
+            throw new IllegalStateException(e);
         }
     }
 

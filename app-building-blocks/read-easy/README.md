@@ -277,6 +277,14 @@ Within query templates and transformers, you have access to:
 | `global` | Global context (if `globalContextSupplierInit` configured) |
 | `sort` | Sort specification (auto-generated from orderby/orderdir) |
 
+### Values are escaped
+
+In a JSON or YAML `raw` template every `${value}` is escaped as JSON string content, so a request value cannot close its string and rewrite the query. In YAML, keep interpolated values inside double quotes.
+
+- To insert something that already is JSON, use `${serde_serialize(value)}`, or `${value?no_esc}` when your own code built it. Never use `?no_esc` on a request value.
+- Escaping protects the JSON, not the SQL. A value written into `nativeSQL` itself, such as `ORDER BY ${params.orderBy}`, is still SQL text. Bind values through `params`, and give anything that must appear in the SQL text a strict `regexValidator`, for example `created_at|name`.
+- `readeasy.escapeValues: false` restores the old, unescaped rendering. Request values can then rewrite queries.
+
 ### FreeMarker Examples
 
 ```ftl

@@ -166,6 +166,13 @@ public class ReadEasyConfig{
     private Map<Operation, Map<String, Object>> operationInstruction = new HashMap<>();
 
     /**
+     * Escape every <code>${value}</code> in a JSON or YAML {@code raw} template, so a request value cannot change the
+     * query around it. Default true. Turn it off only for templates that insert ready-made JSON and cannot yet use
+     * {@code serde_serialize(value)} or <code>${value?no_esc}</code>: with it off, request values can rewrite queries.
+     */
+    private boolean escapeValues = true;
+
+    /**
      * Startup-time query validation settings.
      */
     private ValidationConfig validation = new ValidationConfig();

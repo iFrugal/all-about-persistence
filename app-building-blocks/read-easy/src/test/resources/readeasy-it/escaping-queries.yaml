@@ -1,0 +1,39 @@
+# Values reach these templates the way the README shows it: "${value}" inside a JSON string.
+queries:
+  byName:
+    raw: |
+      {
+        "nativeSQL": "SELECT id, name FROM item WHERE name = ?",
+        "params": [ {"type": "STRING", "name": "name", "value": "${name}"} ]
+      }
+    params:
+      name:
+        required: true
+        typeFqcn: java.lang.String
+  byParamsName:
+    raw: |
+      {
+        "nativeSQL": "SELECT id, name FROM item WHERE name = ?",
+        "params": [ {"type": "STRING", "name": "name", "value": "${params.name}"} ]
+      }
+    params:
+      name:
+        required: true
+  byNameYaml:
+    rawFormat: YAML
+    raw: |
+      nativeSQL: "SELECT id, name FROM item WHERE name = ?"
+      params:
+        - {type: STRING, name: name, value: "${name}"}
+    params:
+      name:
+        required: true
+  echoSort:
+    raw: |
+      {
+        "nativeSQL": "SELECT id, CAST(? AS VARCHAR) AS name FROM item WHERE id = 1",
+        "params": [ {"type": "STRING", "name": "sort", "value": "${sort?markup_string}"} ]
+      }
+    params:
+      sort:
+        required: false

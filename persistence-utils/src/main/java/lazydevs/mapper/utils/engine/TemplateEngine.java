@@ -4,6 +4,7 @@ package lazydevs.mapper.utils.engine;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.TemplateLoader;
+import freemarker.core.TemplateConfiguration;
 import freemarker.ext.util.WrapperTemplateModel;
 import lazydevs.mapper.utils.SerDe;
 import lazydevs.mapper.utils.file.FileUtils;
@@ -11,9 +12,11 @@ import freemarker.template.*;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.*;
+import java.util.regex.Pattern;
 
 
 public class TemplateEngine {
@@ -23,7 +26,10 @@ public class TemplateEngine {
     public static TemplateEngine getInstance(){
         return INSTANCE;
     }
+    private static final Pattern JSON_STRING = Pattern.compile("\\?\\s*json_string\\b");
     private Configuration configuration;
+    /** Settings for templates that render JSON: every interpolated value is escaped. */
+    private TemplateConfiguration jsonConfiguration;
 
     private TemplateEngine() {
         init();
@@ -43,6 +49,11 @@ public class TemplateEngine {
         this.configuration.setLocale(Locale.US);
         this.configuration.setNumberFormat("computer");
         this.configuration.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
+
+        this.jsonConfiguration = new TemplateConfiguration();
+        this.jsonConfiguration.setOutputFormat(JsonOutputFormat.INSTANCE);
+        this.jsonConfiguration.setAutoEscapingPolicy(Configuration.ENABLE_IF_SUPPORTED_AUTO_ESCAPING_POLICY);
+        this.jsonConfiguration.setParentConfiguration(this.configuration);
     }
 
     public void loadScript(String scriptText){
@@ -57,6 +68,26 @@ public class TemplateEngine {
             StringWriter stringWriter = new StringWriter();
             generate(stringWriter, templateSource, data);
             return stringWriter.toString();
+    }
+
+    /**
+     * Renders a template whose output is JSON, escaping every interpolated value as JSON string content. A value can
+     * therefore never close the string it was placed in. {@code serde_serialize(value)} still inserts JSON as it is.
+     * Templates that already escape with {@code ?json_string} give the same output: it is read as {@code ?esc} here,
+     * so nothing is escaped twice.
+     *
+     * @see JsonOutputFormat
+     */
+    public String generateJson(String templateSource, Map<String, Object> data) {
+        StringWriter stringWriter = new StringWriter();
+        try {
+            Template template = new Template("", null, new StringReader(JSON_STRING.matcher(templateSource).replaceAll("?esc")),
+                    this.configuration, this.jsonConfiguration, null);
+            process(stringWriter, template, data, true);
+        } catch (IOException e) {
+            throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
+        }
+        return stringWriter.toString();
     }
 
     /**
@@ -77,6 +108,14 @@ public class TemplateEngine {
     }
 
     public void generate(Writer writer, String templateSource, Map<String, Object> datapoints) {
+        try {
+            process(writer, new Template("", templateSource, this.configuration), datapoints, false);
+        } catch (IOException e) {
+            throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
+        }
+    }
+
+    private void process(Writer writer, Template template, Map<String, Object> datapoints, boolean json) {
         try {
             Map<String, Object> data = new HashMap<>(datapoints);
             data.put("uuid", new Uuid());
@@ -112,12 +151,12 @@ public class TemplateEngine {
                             throw new TemplateModelException("Failed to unwrap object", e);
                         }
                     }
-                    return SerDe.JSON.serialize(obj);
+                    String serialized = SerDe.JSON.serialize(obj);
+                    return json ? JsonOutputFormat.INSTANCE.fromMarkup(serialized) : serialized;
                 }
             });
 
-            Template e = new Template("", templateSource, this.configuration);
-            e.process(data, writer);
+            template.process(data, writer);
         } catch (TemplateException | IOException e) {
             throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
         }
