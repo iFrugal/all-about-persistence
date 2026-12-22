@@ -54,7 +54,7 @@ public class DevModeQueryReloader {
     private final ReadEasyConfig readEasyConfig;
     private final ResourceLoader resourceLoader;
     private final QueryRegistry queryRegistry;
-    private final QueryValidator queryValidator = new QueryValidator();
+    private final QueryValidator queryValidator;
 
     private final Map<String, Long> fileModifiedTimes = new ConcurrentHashMap<>();
     private ScheduledExecutorService executor;
@@ -64,6 +64,7 @@ public class DevModeQueryReloader {
         this.readEasyConfig = readEasyConfig;
         this.resourceLoader = resourceLoader;
         this.queryRegistry = queryRegistry;
+        this.queryValidator = new QueryValidator(readEasyConfig.isEscapeValues());
     }
 
     @PostConstruct

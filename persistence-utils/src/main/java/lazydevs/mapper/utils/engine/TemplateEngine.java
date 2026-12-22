@@ -24,6 +24,8 @@ public class TemplateEngine {
         return INSTANCE;
     }
     private Configuration configuration;
+    /** For templates that render JSON: every interpolated value is escaped, in included and imported templates too. */
+    private Configuration jsonConfiguration;
 
     private TemplateEngine() {
         init();
@@ -43,6 +45,11 @@ public class TemplateEngine {
         this.configuration.setLocale(Locale.US);
         this.configuration.setNumberFormat("computer");
         this.configuration.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
+
+        this.jsonConfiguration = (Configuration) this.configuration.clone();
+        this.jsonConfiguration.setOutputFormat(JsonOutputFormat.INSTANCE);
+        this.jsonConfiguration.setAutoEscapingPolicy(Configuration.ENABLE_IF_SUPPORTED_AUTO_ESCAPING_POLICY);
+        this.jsonConfiguration.setTemplateLoader(JsonStringRewriter.wrap(this.configuration.getTemplateLoader()));
     }
 
     public void loadScript(String scriptText){
@@ -57,6 +64,24 @@ public class TemplateEngine {
             StringWriter stringWriter = new StringWriter();
             generate(stringWriter, templateSource, data);
             return stringWriter.toString();
+    }
+
+    /**
+     * Renders a template whose output is JSON, escaping every interpolated value as JSON string content. A value can
+     * therefore never close the string it was placed in. {@code serde_serialize(value)} still inserts JSON as it is.
+     * This also covers included and imported templates. An interpolation that already uses {@code ?json_string} is not
+     * escaped twice.
+     *
+     * @see JsonOutputFormat
+     */
+    public String generateJson(String templateSource, Map<String, Object> data) {
+        StringWriter stringWriter = new StringWriter();
+        try {
+            process(stringWriter, jsonTemplate("", templateSource), data, true);
+        } catch (IOException e) {
+            throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
+        }
+        return stringWriter.toString();
     }
 
     /**
@@ -76,7 +101,28 @@ public class TemplateEngine {
         }
     }
 
+    /** Like {@link #validateSyntax}, for templates that are rendered with {@link #generateJson}. */
+    public void validateJsonSyntax(String templateSource) {
+        try {
+            jsonTemplate("syntax-validation", templateSource);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
+    }
+
+    private Template jsonTemplate(String name, String templateSource) throws IOException {
+        return new Template(name, JsonStringRewriter.rewrite(templateSource), this.jsonConfiguration);
+    }
+
     public void generate(Writer writer, String templateSource, Map<String, Object> datapoints) {
+        try {
+            process(writer, new Template("", templateSource, this.configuration), datapoints, false);
+        } catch (IOException e) {
+            throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
+        }
+    }
+
+    private void process(Writer writer, Template template, Map<String, Object> datapoints, boolean json) {
         try {
             Map<String, Object> data = new HashMap<>(datapoints);
             data.put("uuid", new Uuid());
@@ -112,12 +158,12 @@ public class TemplateEngine {
                             throw new TemplateModelException("Failed to unwrap object", e);
                         }
                     }
-                    return SerDe.JSON.serialize(obj);
+                    String serialized = SerDe.JSON.serialize(obj);
+                    return json ? JsonOutputFormat.INSTANCE.fromMarkup(serialized) : serialized;
                 }
             });
 
-            Template e = new Template("", templateSource, this.configuration);
-            e.process(data, writer);
+            template.process(data, writer);
         } catch (TemplateException | IOException e) {
             throw new RuntimeException("Exception when replacing values " + e.getMessage(), e);
         }

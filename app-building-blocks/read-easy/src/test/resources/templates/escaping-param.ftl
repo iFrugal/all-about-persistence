@@ -1,0 +1,1 @@
+{"type": "STRING", "name": "name", "value": "${params.name}"}

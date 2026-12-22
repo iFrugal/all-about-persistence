@@ -34,6 +34,18 @@ import java.util.Set;
 @Slf4j
 public class QueryValidator {
 
+    private final boolean escapeValues;
+
+    /** For the default configuration, where values are escaped. */
+    public QueryValidator() {
+        this(true);
+    }
+
+    /** @param escapeValues {@code readeasy.escapeValues}: decides which syntax a {@code raw} template may use */
+    public QueryValidator(boolean escapeValues) {
+        this.escapeValues = escapeValues;
+    }
+
     /**
      * Validates one query file's content and returns the problems found.
      *
@@ -106,18 +118,23 @@ public class QueryValidator {
         }
 
         if (validateTemplates) {
-            validateTemplateSyntax(queryId, location + ".raw", query.getRaw(), errors);
+            validateTemplateSyntax(queryId, location + ".raw", query.getRaw(),
+                    escapeValues && SerDe.XML != query.getRawFormat(), errors);
             if (null != query.getRowTransformer() && null != query.getRowTransformer().getTemplate()) {
                 validateTemplateSyntax(queryId + ".rowTransformer", location + ".rowTransformer.template",
-                        query.getRowTransformer().getTemplate(), errors);
+                        query.getRowTransformer().getTemplate(), false, errors);
             }
         }
     }
 
     private void validateTemplateSyntax(String queryId, String location, String template,
-                                        List<ValidationError> errors) {
+                                        boolean json, List<ValidationError> errors) {
         try {
-            TemplateEngine.getInstance().validateSyntax(template);
+            if (json) {
+                TemplateEngine.getInstance().validateJsonSyntax(template);
+            } else {
+                TemplateEngine.getInstance().validateSyntax(template);
+            }
         } catch (Exception e) {
             errors.add(ValidationError.builder()
                     .queryId(queryId)
