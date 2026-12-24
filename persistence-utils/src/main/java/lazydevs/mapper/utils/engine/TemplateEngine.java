@@ -4,6 +4,7 @@ package lazydevs.mapper.utils.engine;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.TemplateLoader;
+import freemarker.core.TemplateClassResolver;
 import freemarker.ext.util.WrapperTemplateModel;
 import lazydevs.mapper.utils.SerDe;
 import lazydevs.mapper.utils.file.FileUtils;
@@ -45,6 +46,11 @@ public class TemplateEngine {
         this.configuration.setLocale(Locale.US);
         this.configuration.setNumberFormat("computer");
         this.configuration.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
+        // Security: a query template is config, but config can reach this engine from an untrusted source (the
+        // /read/register upload). Block ?new / ObjectConstructor / Execute so a template can never load a class or
+        // run a command, and turn off the ?api built-in. Values still flow in as data, never as template source.
+        this.configuration.setNewBuiltinClassResolver(TemplateClassResolver.SAFER_RESOLVER);
+        this.configuration.setAPIBuiltinEnabled(false);
 
         this.jsonConfiguration = (Configuration) this.configuration.clone();
         this.jsonConfiguration.setOutputFormat(JsonOutputFormat.INSTANCE);

@@ -1,0 +1,30 @@
+queries:
+  rowTx:
+    raw: |
+      {"nativeSQL": "SELECT id, name FROM item WHERE id = 50"}
+    rowTransformer:
+      template: |
+        {"role": "user", "name": "${NAME}"}
+  exportCapped:
+    raw: |
+      {"nativeSQL": "SELECT id, name FROM item"}
+    operationInstruction:
+      EXPORT:
+        countCheckRequired: true
+        maxCountToExport: 1
+        rejectRequestIfCountGreaterThanMaxCountToExport: true
+  exportName:
+    raw: |
+      {"nativeSQL": "SELECT id, name FROM item"}
+    operationInstruction:
+      EXPORT:
+        exportFileNameTemplate: "report-${params.fname}.csv"
+    params:
+      fname:
+        required: true
+  pageAll:
+    raw: |
+      {"nativeSQL": "SELECT id, name FROM item"}
+  badColumn:
+    raw: |
+      {"nativeSQL": "SELECT no_such_secret_column FROM item WHERE id = 1"}

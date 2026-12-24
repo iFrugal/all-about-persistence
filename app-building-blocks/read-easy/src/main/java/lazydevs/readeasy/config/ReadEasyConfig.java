@@ -183,6 +183,19 @@ public class ReadEasyConfig{
     private DevtoolsConfig devtools = new DevtoolsConfig();
 
     /**
+     * Admin endpoints (currently {@code POST /read/register}). Off by default: the register endpoint lets a caller
+     * define or overwrite queries, so it must only be reachable where the host app has secured it.
+     */
+    private AdminConfig admin = new AdminConfig();
+
+    /**
+     * Upper bound on the {@code pageSize} accepted by {@code POST /read/page}. A caller-supplied
+     * page size larger than this is clamped down to it, so an unauthenticated request cannot ask the
+     * database for an unbounded number of rows (a denial-of-service vector). Default 1000.
+     */
+    private int maxPageSize = 1000;
+
+    /**
      * Multi-tenancy settings: extracts the tenant id from a request header into
      * {@code TenantContext}, where RLS-aware readers (e.g.
      * {@code JdbcGeneralReader(dataSource, "app.tenant_id")}) pick it up.
@@ -256,6 +269,13 @@ public class ReadEasyConfig{
      *     validateOnReload: true  # validate a changed file before applying it (default: true)
      * }</pre>
      */
+    /** Admin endpoint settings. */
+    @Getter @Setter @ToString
+    public static class AdminConfig {
+        /** Enable {@code POST /read/register}. Default false; when false the endpoint returns 404. */
+        private boolean enabled = false;
+    }
+
     @Getter @Setter @ToString
     public static class DevtoolsConfig {
         /** Enable hot reload of query YAML files. */

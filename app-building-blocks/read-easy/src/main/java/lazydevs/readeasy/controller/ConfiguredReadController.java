@@ -26,7 +26,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.core.env.Environment;
@@ -36,6 +35,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import freemarker.template.TemplateModelException;
@@ -220,6 +220,12 @@ public class ConfiguredReadController {
         }
     }
 
+    /** Removes characters that could break out of the quoted Content-Disposition filename. */
+    private static String safeFileName(String name) {
+        String cleaned = (null == name ? "" : name).replaceAll("[\\x00-\\x1f\"\\\\;]", "_").trim();
+        return cleaned.isEmpty() ? "export" : cleaned;
+    }
+
     /** YAML double-quoted strings take JSON escapes, so both formats are rendered with escaping. */
     private boolean escapesValues(Query query) {
         return readEasyConfig.isEscapeValues() && SerDe.XML != query.getRawFormat();
@@ -273,10 +279,14 @@ public class ConfiguredReadController {
         return readEasyGeneralReaderMap.get(generalReaderId);
     }
 
-    @ConditionalOnProperty("readeasy.admin.enabled")
     @PostMapping(value = "/register", consumes = MULTIPART_FORM_DATA_VALUE)
     public void register(@RequestPart(name = "namespace", required = false) String namespace,
                          @RequestPart(name = "registrationFile") MultipartFile registrationFile) throws IOException {
+        // A @ConditionalOnProperty on a handler method has no effect, so gate it here: register can define or
+        // overwrite queries and must stay off unless the host app has secured it.
+        if (null == readEasyConfig || !readEasyConfig.getAdmin().isEnabled()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
         register(namespace, "upload:" + namespace + ":" + registrationFile.getOriginalFilename(),
                 registrationFile.getInputStream());
     }
@@ -333,7 +343,10 @@ public class ConfiguredReadController {
                                               @RequestParam(value = "orderby", required = false) String orderby,
                                               @RequestParam(value = "orderdir", required = false) String orderdir){
         Query query = getRegisteredQuery(queryId);
-        Page page = getGeneralReader(query.getReaderId()).findPage(Page.PageRequest.builder().pageNum(pageNum).pageSize(pageSize).build(),
+        // Clamp the page size: a request must not be able to pull an unbounded number of rows from the
+        // database (a DoS vector on an unauthenticated endpoint). A non-positive size falls back to 1.
+        int effectivePageSize = Math.min(Math.max(pageSize, 1), readEasyConfig.getMaxPageSize());
+        Page page = getGeneralReader(query.getReaderId()).findPage(Page.PageRequest.builder().pageNum(pageNum).pageSize(effectivePageSize).build(),
                 getQuery(queryId, params, orderby, orderdir));
         page.setData(convert(page.getData(), query.getRowTransformer(), params));
         return page;
@@ -358,8 +371,11 @@ public class ConfiguredReadController {
         }
         final GeneralReader generalReader = getGeneralReader(configuredQuery.getReaderId());
         if(null != instruction && (Boolean)instruction.getOrDefault("countCheckRequired", false) && null != instruction.get("maxCountToExport")){
-            long countInDb = null == countFromClient ? generalReader.count(persistenceQuery) : countFromClient;
-            Long maxCountToExport = (Long) instruction.get("maxCountToExport");
+            // The cap is a server-side limit, so count on the server: a caller-supplied countFromClient must not
+            // be able to talk the check out of a large export. Read the number as a Number so a YAML int or long
+            // both work (a plain (Long) cast threw ClassCastException on an int-valued maxCountToExport).
+            long countInDb = generalReader.count(persistenceQuery);
+            long maxCountToExport = ((Number) instruction.get("maxCountToExport")).longValue();
             if(countInDb > maxCountToExport){
                 if((Boolean)instruction.getOrDefault("rejectRequestIfCountGreaterThanMaxCountToExport", false)){
                     throw new ValidationException(String.format("There is an upper limit set on the server to not to export more than %s records from DB", maxCountToExport));
@@ -367,7 +383,11 @@ public class ConfiguredReadController {
             }
         }
         final Map<String, Object> map = new HashMap<>();
-        final String exportFileName = TemplateEngine.getInstance().generate((String) instruction.getOrDefault("exportFileNameTemplate", "export.csv"), decorateDatapoints(map, params));
+        final String renderedFileName = TemplateEngine.getInstance().generate((String) instruction.getOrDefault("exportFileNameTemplate", "export.csv"), decorateDatapoints(map, params));
+        // The filename goes into a response header, so strip anything that could add header attributes or split
+        // the header: quotes, backslash, semicolon and control characters. A param value cannot inject a second
+        // Content-Disposition attribute (e.g. filename*=) this way.
+        final String exportFileName = safeFileName(renderedFileName);
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + exportFileName + "\"");
         response.setHeader(HttpHeaders.CONTENT_TYPE, "application/octet-stream;charset=UTF-8");
         Writer writer = response.getWriter();
@@ -385,5 +405,28 @@ public class ConfiguredReadController {
                 }
             }
         }
+    }
+
+    /**
+     * Controller-local error handling for the read endpoints. A reader (database) call can throw a
+     * provider exception whose message embeds SQL text, table and column names, or even row data. The
+     * shared {@code RESTExceptionHandler} renders {@code ex.getMessage()} straight into the response, so
+     * an unexpected exception would leak those internals to an unauthenticated caller. This handler keeps
+     * the client-safe exceptions as they are (validation and query-template errors are meant to reach the
+     * caller) and collapses everything else to a generic message, with the real cause logged server-side.
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleReadError(Exception e) {
+        if (e instanceof RESTException re) {
+            // ValidationException, QueryTemplateException and other RESTExceptions are already client-safe.
+            return ResponseEntity.status(re.getStatusCode()).body(Map.of("message", Objects.toString(e.getMessage(), "")));
+        }
+        if (e instanceof ResponseStatusException rse) {
+            String reason = Objects.toString(rse.getReason(), "");
+            ResponseEntity.BodyBuilder builder = ResponseEntity.status(rse.getStatusCode().value());
+            return reason.isEmpty() ? builder.build() : builder.body(Map.of("message", reason));
+        }
+        log.error("Read request failed for an unexpected reason", e);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message", "Query execution failed"));
     }
 }
