@@ -243,6 +243,20 @@ public class TemplateEngineTest {
                 () -> templateEngine.validateSyntax("<#list items as i>${i}"));
     }
 
+    @Test
+    public void templatesCannotLoadClassesOrRunCommands(){
+        // A query template can arrive from an untrusted source (the /read/register upload). The engine must not let
+        // one instantiate a class via ?new or reach Execute/ObjectConstructor, which would be code execution.
+        Assert.expectThrows(RuntimeException.class, () -> templateEngine.generate(
+                "${\"freemarker.template.utility.Execute\"?new()(\"echo pwned\")}", new HashMap<>()));
+        Assert.expectThrows(RuntimeException.class, () -> templateEngine.generate(
+                "${\"freemarker.template.utility.ObjectConstructor\"?new()(\"java.lang.String\")}", new HashMap<>()));
+        Assert.expectThrows(RuntimeException.class, () -> templateEngine.generateJson(
+                "{\"x\": \"${\"freemarker.template.utility.Execute\"?new()(\"echo pwned\")}\"}", new HashMap<>()));
+        // Ordinary rendering is unaffected.
+        assertEquals("id=7", templateEngine.generate("id=${params.id}", Map.of("params", Map.of("id", 7))));
+    }
+
     @AllArgsConstructor @Getter
     static class Input{
         private String ax, bx, cx, dx;

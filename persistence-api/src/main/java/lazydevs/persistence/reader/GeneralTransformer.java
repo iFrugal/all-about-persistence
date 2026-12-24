@@ -33,7 +33,9 @@ public class GeneralTransformer {
             if (null != template) {
                 Map<String, Object> map = new HashMap<>();
                 map.put("list", list);
-                return SerDe.JSON.deserializeToListOfMap(TemplateEngine.getInstance().generate(getTemplate(), map));
+                // generateJson escapes every value into its JSON string, so a database value cannot reshape the
+                // row (use ${x?no_esc} / serde_serialize for values that are themselves ready-made JSON).
+                return SerDe.JSON.deserializeToListOfMap(TemplateEngine.getInstance().generateJson(getTemplate(), map));
             } else if (null != getJsFunctionName()) {
                 return (List<Map<String, Object>>) JAVASCRIPT.invokeFunction(getJsFunctionName(), list);
             } else
@@ -57,7 +59,8 @@ public class GeneralTransformer {
     private Map<String, Object> convertLocal(Map<String, Object> row) {
 
         if (null != template) {
-            return SerDe.JSON.deserializeToMap(TemplateEngine.getInstance().generate(getTemplate(), row));
+            // Escape values into their JSON strings: a database value must not be able to add or replace fields.
+            return SerDe.JSON.deserializeToMap(TemplateEngine.getInstance().generateJson(getTemplate(), row));
         } else if (null != getJsFunctionName()) {
             return (Map<String, Object>) JAVASCRIPT.invokeFunction(getJsFunctionName(), row);
         }else if(transformerFqcn != null){
