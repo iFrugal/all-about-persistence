@@ -121,8 +121,11 @@ public class QueryValidator {
             validateTemplateSyntax(queryId, location + ".raw", query.getRaw(),
                     escapeValues && SerDe.XML != query.getRawFormat(), errors);
             if (null != query.getRowTransformer() && null != query.getRowTransformer().getTemplate()) {
+                // Row transformers are rendered with generateJson (see GeneralTransformer), so validate them
+                // against the JSON configuration; otherwise a JSON-only construct (e.g. ${x?no_esc}) would be
+                // rejected at registration/startup even though it renders correctly.
                 validateTemplateSyntax(queryId + ".rowTransformer", location + ".rowTransformer.template",
-                        query.getRowTransformer().getTemplate(), false, errors);
+                        query.getRowTransformer().getTemplate(), true, errors);
             }
         }
     }

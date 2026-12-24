@@ -87,6 +87,21 @@ class SecurityFixesTest {
     }
 
     @Test
+    void m1_exportIsTruncatedToTheCapWhenNotRejecting() throws Exception {
+        // maxCountToExport is 1 and rejection is off, so the export must emit at most one row, not every row.
+        HttpResponse<String> r = post("export?queryId=sec.exportCapNoReject", "{}");
+        assertEquals(200, r.statusCode(), r.body());
+        long rows = r.body().lines().filter(l -> !l.isBlank()).count();
+        assertEquals(1, rows, r.body());
+    }
+
+    @Test
+    void l1_badRequestBindingKeepsA4xxStatus() throws Exception {
+        // A non-numeric pageSize is a bad request: the controller-local error handler must not mask it as 500.
+        assertEquals(400, post("page?queryId=sec.pageAll&pageSize=abc", "{}").statusCode());
+    }
+
+    @Test
     void l2_pageSizeIsClampedToTheConfiguredMaximum() throws Exception {
         // Five rows exist; readeasy.maxPageSize is 2. A request for 100 rows must come back with at most 2.
         for (int id = 60; id <= 62; id++) {

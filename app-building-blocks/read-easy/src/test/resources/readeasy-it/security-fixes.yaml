@@ -28,3 +28,10 @@ queries:
   badColumn:
     raw: |
       {"nativeSQL": "SELECT no_such_secret_column FROM item WHERE id = 1"}
+  exportCapNoReject:
+    raw: |
+      {"nativeSQL": "SELECT id, name FROM item ORDER BY id"}
+    operationInstruction:
+      EXPORT:
+        countCheckRequired: true
+        maxCountToExport: 1

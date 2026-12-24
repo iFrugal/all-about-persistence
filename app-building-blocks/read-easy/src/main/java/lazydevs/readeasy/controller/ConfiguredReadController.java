@@ -34,6 +34,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
@@ -344,8 +346,11 @@ public class ConfiguredReadController {
                                               @RequestParam(value = "orderdir", required = false) String orderdir){
         Query query = getRegisteredQuery(queryId);
         // Clamp the page size: a request must not be able to pull an unbounded number of rows from the
-        // database (a DoS vector on an unauthenticated endpoint). A non-positive size falls back to 1.
-        int effectivePageSize = Math.min(Math.max(pageSize, 1), readEasyConfig.getMaxPageSize());
+        // database (a DoS vector on an unauthenticated endpoint). A non-positive requested size falls back
+        // to 1; a misconfigured non-positive maximum falls back to 1 too, so the reader never sees size 0
+        // (which the page builder would divide by).
+        int cap = Math.max(1, readEasyConfig.getMaxPageSize());
+        int effectivePageSize = Math.min(Math.max(pageSize, 1), cap);
         Page page = getGeneralReader(query.getReaderId()).findPage(Page.PageRequest.builder().pageNum(pageNum).pageSize(effectivePageSize).build(),
                 getQuery(queryId, params, orderby, orderdir));
         page.setData(convert(page.getData(), query.getRowTransformer(), params));
@@ -370,17 +375,22 @@ public class ConfiguredReadController {
             throw new IllegalStateException("export instruction is not provided either at query level or at app level");
         }
         final GeneralReader generalReader = getGeneralReader(configuredQuery.getReaderId());
+        long maxRowsToExport = Long.MAX_VALUE;
         if(null != instruction && (Boolean)instruction.getOrDefault("countCheckRequired", false) && null != instruction.get("maxCountToExport")){
             // The cap is a server-side limit, so count on the server: a caller-supplied countFromClient must not
             // be able to talk the check out of a large export. Read the number as a Number so a YAML int or long
             // both work (a plain (Long) cast threw ClassCastException on an int-valued maxCountToExport).
             long countInDb = generalReader.count(persistenceQuery);
             long maxCountToExport = ((Number) instruction.get("maxCountToExport")).longValue();
-            if(countInDb > maxCountToExport){
-                if((Boolean)instruction.getOrDefault("rejectRequestIfCountGreaterThanMaxCountToExport", false)){
-                    throw new ValidationException(String.format("There is an upper limit set on the server to not to export more than %s records from DB", maxCountToExport));
-                }
+            if(countInDb > maxCountToExport
+                    && (Boolean)instruction.getOrDefault("rejectRequestIfCountGreaterThanMaxCountToExport", false)){
+                throw new ValidationException(String.format("There is an upper limit set on the server to not to export more than %s records from DB", maxCountToExport));
             }
+            // Bound the rows actually written to the cap. When rejection is off this is the documented
+            // "export up to the maximum" behaviour; when rejection is on it also closes the count/read race
+            // (the count and the batch reads are separate statements, so rows inserted in between must not
+            // push the export past the cap).
+            maxRowsToExport = maxCountToExport;
         }
         final Map<String, Object> map = new HashMap<>();
         final String renderedFileName = TemplateEngine.getInstance().generate((String) instruction.getOrDefault("exportFileNameTemplate", "export.csv"), decorateDatapoints(map, params));
@@ -392,15 +402,22 @@ public class ConfiguredReadController {
         response.setHeader(HttpHeaders.CONTENT_TYPE, "application/octet-stream;charset=UTF-8");
         Writer writer = response.getWriter();
 
+        final String exportTemplate = (String) instruction.get("exportTemplate");
+        long exported = 0;
         try(BatchIterator<Map<String, Object>> batchIterator = generalReader.findAllInBatch((Integer) instruction.getOrDefault("readBatchSize", 1_000), persistenceQuery)) {
-            while (batchIterator.hasNext()) {
-                String exportTemplate = (String) instruction.get("exportTemplate");
+            while (batchIterator.hasNext() && exported < maxRowsToExport) {
+                List<Map<String, Object>> batch = batchIterator.next();
+                if (exported + batch.size() > maxRowsToExport) {
+                    // Trim the final batch so the export never exceeds the cap, for both template modes.
+                    batch = batch.subList(0, (int) (maxRowsToExport - exported));
+                }
+                exported += batch.size();
                 if (null == exportTemplate) {
-                    writer.write(batchIterator.next().stream().map(
+                    writer.write(batch.stream().map(
                             row -> row.entrySet().stream().map(e -> Objects.toString(e.getValue())).collect(Collectors.joining(","))
                     ).collect(Collectors.joining("\n")) + "\n");
                 } else {
-                    map.put("list", batchIterator.next());
+                    map.put("list", batch);
                     TemplateEngine.getInstance().generate(writer, exportTemplate, decorateDatapoints(map, params));
                 }
             }
@@ -425,6 +442,15 @@ public class ConfiguredReadController {
             String reason = Objects.toString(rse.getReason(), "");
             ResponseEntity.BodyBuilder builder = ResponseEntity.status(rse.getStatusCode().value());
             return reason.isEmpty() ? builder.build() : builder.body(Map.of("message", reason));
+        }
+        if (e instanceof ErrorResponse er) {
+            // Spring's own request-binding / validation failures (missing or unreadable body, bean validation):
+            // keep the framework's client-error status instead of masking it as a 500.
+            return ResponseEntity.status(er.getStatusCode().value()).body(Map.of("message", Objects.toString(e.getMessage(), "")));
+        }
+        if (e instanceof TypeMismatchException) {
+            // e.g. a non-numeric pageSize / pageNum: a bad request, not a server error.
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", "Invalid request parameter"));
         }
         log.error("Read request failed for an unexpected reason", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message", "Query execution failed"));
